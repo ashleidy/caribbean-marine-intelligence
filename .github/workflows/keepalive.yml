@@ -1,70 +1,108 @@
 
-
-
-name: Caribbean Marine Intelligence - Endpoint Check
+name: Caribbean Marine Intelligence - Auto Wake
 
 on:
   schedule:
-    - cron: "23 */6 * * *"
+    # Ejecutar cada 4 horas (UTC)
+    - cron: "17 */4 * * *"
 
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: caribbean-marine-auto-wake
+  cancel-in-progress: false
+
 jobs:
-  health-check:
-    name: Streamlit HTTP Check
+  wake-and-check:
+    name: Wake Streamlit Application
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 10
 
     steps:
-      - name: Check Streamlit endpoint
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Playwright
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Open and wake Streamlit
         shell: bash
         run: |
-          set -u
+          node <<'NODE'
+          const { chromium } = require('playwright');
 
-          URL="https://caribbean-marine-intelligence.streamlit.app/"
-          HEADERS=$(mktemp)
-          BODY=$(mktemp)
+          (async () => {
+            const browser = await chromium.launch({
+              headless: true
+            });
 
-          echo "Checking Caribbean Marine Intelligence..."
+            const page = await browser.newPage();
 
-          set +e
-          HTTP_STATUS=$(curl \
-            --silent \
-            --show-error \
-            --max-time 60 \
-            --dump-header "$HEADERS" \
-            --output "$BODY" \
-            --write-out "%{http_code}" \
-            "$URL")
-          CURL_EXIT=$?
-          set -e
+            try {
+              console.log("Opening Caribbean Marine Intelligence...");
 
-          echo "HTTP status: $HTTP_STATUS"
+              await page.goto(
+                "https://caribbean-marine-intelligence.streamlit.app/",
+                {
+                  waitUntil: "domcontentloaded",
+                  timeout: 120000
+                }
+              );
 
-          if [ "$CURL_EXIT" -ne 0 ]; then
-            echo "::error::Connection failed. Curl exit: $CURL_EXIT"
-            rm -f "$HEADERS" "$BODY"
-            exit 1
-          fi
+              await page.waitForTimeout(5000);
 
-          if [[ "$HTTP_STATUS" =~ ^2[0-9][0-9]$ ]]; then
-            echo "SUCCESS: HTTP endpoint returned $HTTP_STATUS."
+              const wakeButton = page.getByRole("button", {
+                name: /Yes, get this app back up/i
+              });
 
-          elif [[ "$HTTP_STATUS" =~ ^3[0-9][0-9]$ ]]; then
-            LOCATION=$(grep -i "^location:" "$HEADERS" | tail -n 1 | tr -d '\r')
+              if (await wakeButton.isVisible().catch(() => false)) {
+                console.log("SLEEP DETECTED. Waking application...");
 
-            echo "::notice::Streamlit returned a redirect: $HTTP_STATUS"
-            echo "Redirect destination: $LOCATION"
-            echo "This can be normal for non-browser clients."
-            echo "Application rendering has not been verified."
+                await wakeButton.click();
 
-          else
-            echo "::error::Unexpected HTTP status: $HTTP_STATUS"
-            rm -f "$HEADERS" "$BODY"
-            exit 1
+                console.log("Wake button clicked.");
+
+              } else {
+                console.log("Wake button not found. Checking app...");
+              }
+
+              console.log("Waiting for application startup...");
+
+              await page.waitForFunction(() => {
+                const text = document.body?.innerText || "";
+
+                const sleeping =
+                  text.includes("This app has gone to sleep");
+
+                const app = document.querySelector(
+                  '[data-testid="stAppViewContainer"]'
+                );
+
+                return !!app && !sleeping;
+              }, null, {
+                timeout: 240000,
+                polling: 3000
+              });
+
+              console.log("SUCCESS: Streamlit application loaded.");
+
+            } catch (error) {
+              console.error("APPLICATION CHECK FAILED:", error.message);
+              throw error;
+
+            } finally {
+              await browser.close();
+            }
+          })();
+          NODE
+
           fi
 
           rm -f "$HEADERS" "$BODY"
