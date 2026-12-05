@@ -1,9 +1,9 @@
 
-name: Caribbean Marine Intelligence - Auto Wake
+name: Caribbean Marine Intelligence - Auto Wake & Health Check
 
 on:
   schedule:
-    # Ejecutar cada 4 horas (UTC)
+    # Ejecutar cada 4 horas
     - cron: "17 */4 * * *"
 
   workflow_dispatch:
@@ -16,94 +16,255 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  wake-and-check:
-    name: Wake Streamlit Application
+  health-check:
+    name: Wake Streamlit & Verify Dashboard
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
 
     steps:
+      # -----------------------------------------
+      # 1. CONFIGURAR NODE.JS
+      # -----------------------------------------
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      # -----------------------------------------
+      # 2. INSTALAR PLAYWRIGHT
+      # -----------------------------------------
 
       - name: Install Playwright
         run: |
           npm install --no-save playwright
           npx playwright install --with-deps chromium
 
-      - name: Open and wake Streamlit
+      # -----------------------------------------
+      # 3. DESPERTAR Y VERIFICAR STREAMLIT
+      # -----------------------------------------
+
+      - name: Wake and verify application
         shell: bash
         run: |
           node <<'NODE'
           const { chromium } = require('playwright');
 
+          const URL =
+            "https://caribbean-marine-intelligence.streamlit.app/";
+
+          const sleep = ms =>
+            new Promise(resolve => setTimeout(resolve, ms));
+
           (async () => {
+
             const browser = await chromium.launch({
               headless: true
             });
 
-            const page = await browser.newPage();
+            const page = await browser.newPage({
+              viewport: {
+                width: 1440,
+                height: 1000
+              }
+            });
 
             try {
-              console.log("Opening Caribbean Marine Intelligence...");
 
-              await page.goto(
-                "https://caribbean-marine-intelligence.streamlit.app/",
-                {
-                  waitUntil: "domcontentloaded",
-                  timeout: 120000
-                }
-              );
+              console.log("--------------------------------");
+              console.log("CARIBBEAN MARINE INTELLIGENCE");
+              console.log("AUTOMATIC WAKE-UP SYSTEM");
+              console.log("--------------------------------");
 
-              await page.waitForTimeout(5000);
+              // 1. Open application
+
+              console.log("Opening Streamlit application...");
+
+              await page.goto(URL, {
+                waitUntil: "domcontentloaded",
+                timeout: 120000
+              });
+
+              await sleep(5000);
+
+              // 2. Detect sleep screen
 
               const wakeButton = page.getByRole("button", {
                 name: /Yes, get this app back up/i
               });
 
               if (await wakeButton.isVisible().catch(() => false)) {
-                console.log("SLEEP DETECTED. Waking application...");
+
+                console.log("SLEEP DETECTED.");
+                console.log("Activating application...");
 
                 await wakeButton.click();
 
-                console.log("Wake button clicked.");
+                console.log("Wake button clicked successfully.");
 
               } else {
-                console.log("Wake button not found. Checking app...");
+
+                console.log("Application is not showing sleep screen.");
+
               }
 
-              console.log("Waiting for application startup...");
+              // 3. Wait for dashboard
 
-              await page.waitForFunction(() => {
-                const text = document.body?.innerText || "";
+              console.log("Waiting for dashboard...");
 
-                const sleeping =
-                  text.includes("This app has gone to sleep");
+              const deadline = Date.now() + 300000;
 
-                const app = document.querySelector(
-                  '[data-testid="stAppViewContainer"]'
+              let dashboardReady = false;
+
+              while (Date.now() < deadline) {
+
+                const state = await page.evaluate(() => {
+
+                  const text =
+                    document.body?.innerText || "";
+
+                  const sleeping =
+                    text.includes("This app has gone to sleep");
+
+                  const app =
+                    document.querySelector(
+                      '[data-testid="stAppViewContainer"]'
+                    );
+
+                  const dashboard =
+                    document.querySelector(
+                      '[data-testid="stMain"]'
+                    );
+
+                  const title =
+                    document.querySelector(
+                      '[data-testid="stAppViewContainer"] h1'
+                    );
+
+                  const charts =
+                    document.querySelectorAll(
+                      '[data-testid="stVegaLiteChart"],' +
+                      '[data-testid="stPlotlyChart"],' +
+                      '[data-testid="stArrowVegaLiteChart"]'
+                    );
+
+                  const error =
+                    text.includes("App is experiencing issues") ||
+                    text.includes("Connection error");
+
+                  return {
+                    sleeping,
+                    app: !!app,
+                    dashboard: !!dashboard,
+                    title: !!title,
+                    charts: charts.length,
+                    error
+                  };
+
+                });
+
+                console.log(
+                  "STATUS:",
+                  JSON.stringify(state)
                 );
 
-                return !!app && !sleeping;
-              }, null, {
-                timeout: 240000,
-                polling: 3000
-              });
+                if (
+                  !state.sleeping &&
+                  state.app &&
+                  state.dashboard &&
+                  !state.error
+                ) {
 
-              console.log("SUCCESS: Streamlit application loaded.");
+                  dashboardReady = true;
+
+                  console.log(
+                    "SUCCESS: Streamlit dashboard is available."
+                  );
+
+                  console.log(
+                    "Detected charts:",
+                    state.charts
+                  );
+
+                  break;
+
+                }
+
+                await sleep(5000);
+
+              }
+
+              if (!dashboardReady) {
+
+                throw new Error(
+                  "Dashboard did not become available within 5 minutes."
+                );
+
+              }
+
+              // 4. Final verification
+
+              console.log("Final URL:", page.url());
+
+              console.log(
+                "SUCCESS: Caribbean Marine Intelligence is awake."
+              );
 
             } catch (error) {
-              console.error("APPLICATION CHECK FAILED:", error.message);
+
+              console.error(
+                "APPLICATION CHECK FAILED:",
+                error.message
+              );
+
+              console.error("Current URL:", page.url());
+
+              console.error(
+                "Page content:",
+                (await page.locator("body").innerText()
+                  .catch(() => "Unavailable")).slice(0, 5000)
+              );
+
+              await page.screenshot({
+                path: "streamlit-debug.png",
+                fullPage: true
+              });
+
               throw error;
 
             } finally {
+
               await browser.close();
+
             }
+
           })();
           NODE
 
-          fi
+      # -----------------------------------------
+      # 4. GUARDAR CAPTURAS SI HAY ERRORES
+      # -----------------------------------------
+
+      - name: Upload diagnostic screenshot
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: caribbean-marine-diagnostics
+          path: streamlit-debug.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # -----------------------------------------
+      # 5. RESULTADO FINAL
+      # -----------------------------------------
+
+      - name: Health check summary
+        if: always()
+        run: |
+          echo "Caribbean Marine Intelligence"
+          echo "Automatic Wake and Health Check"
+          echo "Workflow completed."
+
 
           rm -f "$HEADERS" "$BODY"
 
