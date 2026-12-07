@@ -52,7 +52,8 @@ jobs:
           node <<'NODE'
           const { chromium } = require('playwright');
 
-          const URL = "https://caribbean-marine-intelligence.streamlit.app/";
+          const URL =
+            "https://caribbean-marine-intelligence.streamlit.app/";
 
           const sleep = ms =>
             new Promise(resolve => setTimeout(resolve, ms));
@@ -70,169 +71,148 @@ jobs:
               }
             });
 
-            try {
+            console.log("--------------------------------");
+            console.log("CARIBBEAN MARINE INTELLIGENCE");
+            console.log("AUTOMATIC WAKE-UP SYSTEM");
+            console.log("--------------------------------");
 
-              console.log("--------------------------------");
-              console.log("CARIBBEAN MARINE INTELLIGENCE");
-              console.log("AUTOMATIC WAKE-UP SYSTEM");
-              console.log("--------------------------------");
+            // 1. Open application
 
-              // 1. Open application
+            console.log("Opening Streamlit application...");
 
-              console.log("Opening Streamlit application...");
+            await page.goto(URL, {
+              waitUntil: "domcontentloaded",
+              timeout: 120000
+            });
 
-              await page.goto(URL, {
-                waitUntil: "domcontentloaded",
-                timeout: 120000
-              });
+            await sleep(5000);
 
-              await sleep(5000);
+            // 2. Detect sleep screen
 
-              // 2. Detect sleep screen
+            const wakeButton = page.getByRole("button", {
+              name: /Yes, get this app back up/i
+            });
 
-              const wakeButton = page.getByRole("button", {
-                name: /Yes, get this app back up/i
-              });
+            if (await wakeButton.isVisible().catch(() => false)) {
 
-              if (await wakeButton.isVisible().catch(() => false)) {
+              console.log("SLEEP DETECTED.");
+              console.log("Activating application...");
 
-                console.log("SLEEP DETECTED.");
-                console.log("Activating application...");
+              await wakeButton.click();
 
-                await wakeButton.click();
+              console.log("Wake button clicked successfully.");
 
-                console.log("Wake button clicked successfully.");
+            } else {
 
-              } else {
-
-                console.log("Application is not showing sleep screen.");
-
-              }
-
-              // 3. Wait for dashboard
-
-              console.log("Waiting for dashboard...");
-
-              const deadline = Date.now() + 300000;
-
-              let dashboardReady = false;
-
-              while (Date.now() < deadline) {
-
-                const state = await page.evaluate(() => {
-
-                  const text =
-                    document.body?.innerText || "";
-
-                  const sleeping =
-                    text.includes("This app has gone to sleep");
-
-                  const app =
-                    document.querySelector(
-                      '[data-testid="stAppViewContainer"]'
-                    );
-
-                  const dashboard =
-                    document.querySelector(
-                      '[data-testid="stMain"]'
-                    );
-
-                  const title =
-                    document.querySelector(
-                      '[data-testid="stAppViewContainer"] h1'
-                    );
-
-                  const charts =
-                    document.querySelectorAll(
-                      '[data-testid="stVegaLiteChart"],' +
-                      '[data-testid="stPlotlyChart"],' +
-                      '[data-testid="stArrowVegaLiteChart"]'
-                    );
-
-                  const error =
-                    text.includes("App is experiencing issues") ||
-                    text.includes("Connection error");
-
-                  return {
-                    sleeping,
-                    app: !!app,
-                    dashboard: !!dashboard,
-                    title: !!title,
-                    charts: charts.length,
-                    error
-                  };
-
-                });
-
-                console.log(
-                  "STATUS:",
-                  JSON.stringify(state)
-                );
-
-                if (
-                  !state.sleeping &&
-                  state.app &&
-                  state.dashboard &&
-                  !state.error
-                ) {
-
-                  dashboardReady = true;
-
-                  console.log(
-                    "SUCCESS: Streamlit dashboard is available."
-                  );
-
-                  console.log(
-                    "Detected charts:",
-                    state.charts
-                  );
-
-                  break;
-
-                }
-
-                await sleep(5000);
-
-              }
-
-              if (!dashboardReady) {
-
-                console.log(
-                  "WARNING: Dashboard verification timed out."
-                );
-
-                console.log(
-                  "The application may still be loading."
-                );
-
-              }
-
-              // 4. Final verification
-
-              console.log("Final URL:", page.url());
-
-              console.log(
-                dashboardReady
-                  ? "SUCCESS: Caribbean Marine Intelligence is awake."
-                  : "CHECK FINISHED: No confirmed dashboard failure."
-              );
-
-            } catch (error) {
-
-              console.log("NON-CRITICAL CHECK WARNING:");
-              console.log(error.message);
-              console.log("Continuing without failing the workflow.");
-
-            } finally {
-
-              await browser.close();
+              console.log("Application is not showing sleep screen.");
 
             }
 
-          })().catch(error => {
-            console.log("Playwright warning:", error.message);
-            process.exitCode = 0;
-          });
+            // 3. Wait for dashboard
+
+            console.log("Waiting for dashboard...");
+
+            const deadline = Date.now() + 300000;
+
+            let dashboardReady = false;
+
+            while (Date.now() < deadline) {
+
+              const state = await page.evaluate(() => {
+
+                const text =
+                  document.body?.innerText || "";
+
+                const sleeping =
+                  text.includes("This app has gone to sleep");
+
+                const app =
+                  document.querySelector(
+                    '[data-testid="stAppViewContainer"]'
+                  );
+
+                const dashboard =
+                  document.querySelector(
+                    '[data-testid="stMain"]'
+                  );
+
+                const title =
+                  document.querySelector(
+                    '[data-testid="stAppViewContainer"] h1'
+                  );
+
+                const charts =
+                  document.querySelectorAll(
+                    '[data-testid="stVegaLiteChart"],' +
+                    '[data-testid="stPlotlyChart"],' +
+                    '[data-testid="stArrowVegaLiteChart"]'
+                  );
+
+                const error =
+                  text.includes("App is experiencing issues") ||
+                  text.includes("Connection error");
+
+                return {
+                  sleeping,
+                  app: !!app,
+                  dashboard: !!dashboard,
+                  title: !!title,
+                  charts: charts.length,
+                  error
+                };
+
+              });
+
+              console.log(
+                "STATUS:",
+                JSON.stringify(state)
+              );
+
+              if (
+                !state.sleeping &&
+                state.app &&
+                state.dashboard &&
+                !state.error
+              ) {
+
+                dashboardReady = true;
+
+                console.log(
+                  "SUCCESS: Streamlit dashboard is available."
+                );
+
+                console.log(
+                  "Detected charts:",
+                  state.charts
+                );
+
+                break;
+
+              }
+
+              await sleep(5000);
+
+            }
+
+            if (!dashboardReady) {
+
+              console.log(
+                "Dashboard verification was not completed."
+              );
+
+            }
+
+            // 4. Final verification
+
+            console.log("Final URL:", page.url());
+
+            console.log(
+              "Caribbean Marine Intelligence check completed."
+            );
+
+            await browser.close();
+
+          })();
           NODE
 
       # -----------------------------------------
@@ -245,7 +225,7 @@ jobs:
           echo "Caribbean Marine Intelligence"
           echo "Automatic Wake and Health Check"
           echo "Workflow completed."
-          echo "Verification errors are ignored."
+
 
 
 
