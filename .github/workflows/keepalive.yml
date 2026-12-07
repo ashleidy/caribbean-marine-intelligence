@@ -1,9 +1,8 @@
-
 name: Caribbean Marine Intelligence - Auto Wake & Health Check
 
 on:
   schedule:
-    # Ejecutar cada 4 horas
+    # Cada 4 horas
     - cron: "17 */4 * * *"
 
   workflow_dispatch:
@@ -22,210 +21,133 @@ jobs:
     timeout-minutes: 12
 
     steps:
-
-      # -----------------------------------------
-      # 1. CONFIGURAR NODE.JS
-      # -----------------------------------------
-
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
-
-      # -----------------------------------------
-      # 2. INSTALAR PLAYWRIGHT
-      # -----------------------------------------
 
       - name: Install Playwright
         run: |
           npm install --no-save playwright
           npx playwright install --with-deps chromium
 
-      # -----------------------------------------
-      # 3. DESPERTAR Y VERIFICAR STREAMLIT
-      # -----------------------------------------
-
       - name: Wake and verify application
-        continue-on-error: true
         shell: bash
         run: |
           node <<'NODE'
           const { chromium } = require('playwright');
 
-          const URL =
-            "https://caribbean-marine-intelligence.streamlit.app/";
-
-          const sleep = ms =>
-            new Promise(resolve => setTimeout(resolve, ms));
+          const URL = "https://caribbean-marine-intelligence.streamlit.app/";
+          const sleep = ms => new Promise(r => setTimeout(r, ms));
 
           (async () => {
-
-            const browser = await chromium.launch({
-              headless: true
+            const browser = await chromium.launch({ headless: true });
+            const context = await browser.newContext({
+              viewport: { width: 1440, height: 1000 },
+              userAgent:
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
             });
+            const page = await context.newPage();
 
-            const page = await browser.newPage({
-              viewport: {
-                width: 1440,
-                height: 1000
+            let ready = false;
+            let clicks = 0;
+
+            try {
+              console.log("Opening", URL);
+              await page.goto(URL, { waitUntil: "domcontentloaded", timeout: 120000 });
+
+              const deadline = Date.now() + 8 * 60 * 1000; // 8 minutos max
+
+              while (Date.now() < deadline) {
+
+                // 1) Buscar el boton de despertar (con espera real) y pulsarlo
+                const wakeButton = page
+                  .getByRole("button", { name: /get this app back up/i })
+                  .first();
+
+                if (await wakeButton.isVisible().catch(() => false)) {
+                  console.log("SLEEP DETECTED -> clicking wake button");
+                  await wakeButton.click({ timeout: 10000 }).catch(e =>
+                    console.log("Click failed:", e.message)
+                  );
+                  clicks++;
+                  await sleep(8000);
+                  continue;
+                }
+
+                // 2) Estado de la pagina principal
+                const top = await page.evaluate(() => {
+                  const t = document.body ? document.body.innerText : "";
+                  return {
+                    sleeping: t.includes("This app has gone to sleep"),
+                    booting:
+                      t.includes("in the oven") ||
+                      t.includes("Your app is") ||
+                      t.includes("Please wait"),
+                    error:
+                      t.includes("App is experiencing issues") ||
+                      t.includes("Connection error") ||
+                      t.includes("Oh no.")
+                  };
+                }).catch(() => ({ sleeping: false, booting: false, error: false }));
+
+                // 3) La app vive dentro de un iframe en Streamlit Cloud
+                const frame = page.frameLocator('iframe[title="streamlitApp"]');
+                const inFrame =
+                  (await frame.locator('[data-testid="stAppViewContainer"]').count().catch(() => 0)) > 0 &&
+                  (await frame.locator('[data-testid="stMain"]').count().catch(() => 0)) > 0;
+
+                // Por si algun dia se renderiza sin iframe
+                const inTop =
+                  (await page.locator('[data-testid="stAppViewContainer"]').count().catch(() => 0)) > 0 &&
+                  (await page.locator('[data-testid="stMain"]').count().catch(() => 0)) > 0;
+
+                const state = { ...top, inFrame, inTop, clicks };
+                console.log("STATUS:", JSON.stringify(state));
+
+                if (!top.sleeping && !top.error && (inFrame || inTop)) {
+                  ready = true;
+                  console.log("SUCCESS: Streamlit dashboard is available.");
+                  // Mantener la sesion unos segundos para que registre actividad
+                  await sleep(15000);
+                  break;
+                }
+
+                await sleep(5000);
               }
-            });
-
-            console.log("--------------------------------");
-            console.log("CARIBBEAN MARINE INTELLIGENCE");
-            console.log("AUTOMATIC WAKE-UP SYSTEM");
-            console.log("--------------------------------");
-
-            // 1. Open application
-
-            console.log("Opening Streamlit application...");
-
-            await page.goto(URL, {
-              waitUntil: "domcontentloaded",
-              timeout: 120000
-            });
-
-            await sleep(5000);
-
-            // 2. Detect sleep screen
-
-            const wakeButton = page.getByRole("button", {
-              name: /Yes, get this app back up/i
-            });
-
-            if (await wakeButton.isVisible().catch(() => false)) {
-
-              console.log("SLEEP DETECTED.");
-              console.log("Activating application...");
-
-              await wakeButton.click();
-
-              console.log("Wake button clicked successfully.");
-
-            } else {
-
-              console.log("Application is not showing sleep screen.");
-
+            } catch (err) {
+              console.log("ERROR:", err.message);
             }
 
-            // 3. Wait for dashboard
-
-            console.log("Waiting for dashboard...");
-
-            const deadline = Date.now() + 300000;
-
-            let dashboardReady = false;
-
-            while (Date.now() < deadline) {
-
-              const state = await page.evaluate(() => {
-
-                const text =
-                  document.body?.innerText || "";
-
-                const sleeping =
-                  text.includes("This app has gone to sleep");
-
-                const app =
-                  document.querySelector(
-                    '[data-testid="stAppViewContainer"]'
-                  );
-
-                const dashboard =
-                  document.querySelector(
-                    '[data-testid="stMain"]'
-                  );
-
-                const title =
-                  document.querySelector(
-                    '[data-testid="stAppViewContainer"] h1'
-                  );
-
-                const charts =
-                  document.querySelectorAll(
-                    '[data-testid="stVegaLiteChart"],' +
-                    '[data-testid="stPlotlyChart"],' +
-                    '[data-testid="stArrowVegaLiteChart"]'
-                  );
-
-                const error =
-                  text.includes("App is experiencing issues") ||
-                  text.includes("Connection error");
-
-                return {
-                  sleeping,
-                  app: !!app,
-                  dashboard: !!dashboard,
-                  title: !!title,
-                  charts: charts.length,
-                  error
-                };
-
-              });
-
-              console.log(
-                "STATUS:",
-                JSON.stringify(state)
-              );
-
-              if (
-                !state.sleeping &&
-                state.app &&
-                state.dashboard &&
-                !state.error
-              ) {
-
-                dashboardReady = true;
-
-                console.log(
-                  "SUCCESS: Streamlit dashboard is available."
-                );
-
-                console.log(
-                  "Detected charts:",
-                  state.charts
-                );
-
-                break;
-
-              }
-
-              await sleep(5000);
-
-            }
-
-            if (!dashboardReady) {
-
-              console.log(
-                "Dashboard verification was not completed."
-              );
-
-            }
-
-            // 4. Final verification
+            await page
+              .screenshot({ path: "screenshot.png", fullPage: true })
+              .catch(() => {});
 
             console.log("Final URL:", page.url());
-
-            console.log(
-              "Caribbean Marine Intelligence check completed."
-            );
-
             await browser.close();
 
+            if (!ready) {
+              console.log("FAILED: dashboard verification was not completed.");
+              process.exit(1);
+            }
           })();
           NODE
 
-      # -----------------------------------------
-      # 4. RESULTADO FINAL
-      # -----------------------------------------
+      - name: Upload screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: streamlit-screenshot
+          path: screenshot.png
+          if-no-files-found: ignore
+          retention-days: 3
 
       - name: Health check summary
         if: always()
         run: |
-          echo "Caribbean Marine Intelligence"
-          echo "Automatic Wake and Health Check"
-          echo "Workflow completed."
-
+          echo "Caribbean Marine Intelligence - Wake & Health Check"
+          echo "Job status: ${{ job.status }}"
 
 
 
