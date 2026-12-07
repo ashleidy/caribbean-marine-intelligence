@@ -37,7 +37,7 @@ jobs:
           node <<'NODE'
           const { chromium } = require('playwright');
 
-          const URL = "https://caribbean-marine-intelligence.streamlit.app/";
+          const APP_URL = "https://caribbean-marine-intelligence.streamlit.app/";
           const sleep = ms => new Promise(r => setTimeout(r, ms));
 
           (async () => {
@@ -54,8 +54,8 @@ jobs:
             let clicks = 0;
 
             try {
-              console.log("Opening", URL);
-              await page.goto(URL, { waitUntil: "domcontentloaded", timeout: 120000 });
+              console.log("Opening", APP_URL);
+              await page.goto(APP_URL, { waitUntil: "domcontentloaded", timeout: 120000 });
 
               const deadline = Date.now() + 8 * 60 * 1000; // 8 minutos max
 
@@ -148,6 +148,4 @@ jobs:
         run: |
           echo "Caribbean Marine Intelligence - Wake & Health Check"
           echo "Job status: ${{ job.status }}"
-
-
 
